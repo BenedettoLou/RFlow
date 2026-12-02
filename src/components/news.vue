@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 const props = defineProps({
+  newsId: { type: Number, default: null },
   title: { type: String, default: "Name of the news" },
   preview: { type: String, default: "Little preview..." },
   channel: { type: String, default: "Which channel" },
@@ -10,9 +11,12 @@ const props = defineProps({
   image: { type: String, default: "" },
   pubDate: { type: String, default: "" },
   isSaved: { type: Boolean, default: false },
+  tagIds: { type: Array, default: () => [] },
+  tags: { type: Array, default: () => [] },
+  showTagControls: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(["toggle-save"]);
+const emit = defineEmits(["toggle-save", "add-tag", "remove-tag"]);
 
 const formattedDate = computed(() => {
   if (!props.pubDate) return "";
@@ -25,6 +29,30 @@ const formattedDate = computed(() => {
   });
 });
 
+const assignedTags = computed(() => {
+  const idSet = new Set(props.tagIds);
+  return props.tags.filter((t) => idSet.has(t.id));
+});
+
+const availableTags = computed(() => {
+  const idSet = new Set(props.tagIds);
+  return props.tags.filter((t) => !idSet.has(t.id));
+});
+
+function onDragStart(e) {
+  if (!props.showTagControls || props.newsId == null) return;
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("application/x-rflow-news-id", String(props.newsId));
+  e.dataTransfer.setData("text/plain", String(props.newsId));
+}
+
+function onAddTagSelect(e) {
+  const raw = e.target.value;
+  if (!raw) return;
+  emit("add-tag", Number(raw));
+  e.target.value = "";
+}
+
 async function openArticle() {
   if (props.link) {
     await openUrl(props.link);
@@ -33,7 +61,14 @@ async function openArticle() {
 </script>
 
 <template>
-  <article class="news-card" @click="openArticle" :title="link || title">
+  <article
+    class="news-card"
+    :class="{ draggable: showTagControls }"
+    :draggable="showTagControls"
+    @dragstart="onDragStart"
+    @click="openArticle"
+    :title="link || title"
+  >
     <header class="card-header">
       <span class="card-channel">{{ channel }}</span>
       <div class="card-actions">
@@ -52,15 +87,58 @@ async function openArticle() {
     </header>
 
     <div v-if="image" class="card-thumb">
-      <img :src="image" :alt="title" loading="lazy" />
+      <img :src="image" :alt="title" loading="lazy" draggable="false" />
     </div>
 
     <div class="card-body">
       <h3 class="card-title">{{ title }}</h3>
       <p class="card-preview">{{ preview }}</p>
-      <time v-if="formattedDate" class="card-date" :datetime="pubDate">
-        {{ formattedDate }}
-      </time>
+
+      <!-- Multi-tag pills (shown in Saved mode) -->
+      <div v-if="showTagControls && assignedTags.length > 0" class="card-tags">
+        <span
+          v-for="tag in assignedTags"
+          :key="tag.id"
+          class="tag-pill"
+          @click.stop
+        >
+          <span>#{{ tag.name }}</span>
+          <button
+            type="button"
+            class="tag-pill-x"
+            @click.stop="emit('remove-tag', tag.id)"
+            :aria-label="`Remove tag ${tag.name}`"
+            :title="`Remove #${tag.name}`"
+          >
+            &times;
+          </button>
+        </span>
+      </div>
+
+      <div class="card-footer">
+        <time v-if="formattedDate" class="card-date" :datetime="pubDate">
+          {{ formattedDate }}
+        </time>
+
+        <select
+          v-if="showTagControls && availableTags.length > 0"
+          class="tag-select"
+          value=""
+          @click.stop
+          @change="onAddTagSelect"
+          aria-label="Add tag to article"
+          title="Add a tag"
+        >
+          <option value="" disabled>+ Tag</option>
+          <option
+            v-for="tag in availableTags"
+            :key="tag.id"
+            :value="tag.id"
+          >
+            #{{ tag.name }}
+          </option>
+        </select>
+      </div>
     </div>
   </article>
 </template>
@@ -77,6 +155,14 @@ async function openArticle() {
   min-width: 0;
   overflow-wrap: anywhere;
   transition: border-color 0.12s ease, box-shadow 0.12s ease, transform 0.08s ease;
+}
+
+.news-card.draggable {
+  cursor: grab;
+}
+
+.news-card.draggable:active {
+  cursor: grabbing;
 }
 
 .news-card:hover {
@@ -192,7 +278,7 @@ async function openArticle() {
 }
 
 .card-body {
-  padding: 12px 12px 14px;
+  padding: 12px 12px 12px;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -222,11 +308,80 @@ async function openArticle() {
   overflow: hidden;
 }
 
-.card-date {
+.card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 4px;
+}
+
+.tag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 3px 1px 5px;
+  background: var(--color-accent-soft);
+  border: 1px solid var(--color-accent-shadow);
+  color: var(--color-accent-border);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.tag-pill-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.75;
+}
+
+.tag-pill-x:hover {
+  opacity: 1;
+  color: var(--color-text-primary);
+}
+
+.card-footer {
   margin-top: auto;
-  padding-top: 6px;
+  padding-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.card-date {
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.tag-select {
+  margin-left: auto;
+  max-width: 110px;
+  height: 21px;
+  padding: 0 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--color-text-primary);
+  background: var(--color-bg-surface-muted);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 0;
+  outline: none;
+  cursor: pointer;
+}
+
+.tag-select:focus {
+  border-color: var(--color-accent);
 }
 </style>

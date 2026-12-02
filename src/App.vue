@@ -3,38 +3,127 @@ import { ref, computed, onMounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import News from "./components/news.vue";
+import FilteredViewer from "./components/FilteredViewer.vue";
+import TagExplorer from "./components/TagExplorer.vue";
 // https://www.youtube.com/feeds/videos.xml?channel_id=UCY99TnBJ8xyat2lpeN_hcEA
 // pulp podcast
 
 const rssUrl = ref("");
 const newsItems = ref([]);
 const channels = ref([]);
+const tags = ref([]);
 const selectedChannel = ref(null);
 const showSavedOnly = ref(false);
+const selectedSavedTag = ref("all"); // "all" | "untagged" | number
 const errorMsg = ref("");
 const isLoading = ref(false);
 
-const savedCount = computed(
-  () => newsItems.value.filter((item) => item.isSaved).length
+// Keyword filtering state
+const filterInput = ref("");
+const filterWords = ref([]);
+const filterMode = ref("or"); // "or" | "and"
+
+const hasActiveFilters = computed(() => filterWords.value.length > 0);
+
+const savedNews = computed(() =>
+  newsItems.value.filter((item) => item.isSaved)
 );
 
-const filteredNews = computed(() => {
+const savedCount = computed(() => savedNews.value.length);
+
+const untaggedSavedCount = computed(
+  () => savedNews.value.filter((item) => item.tagIds.length === 0).length
+);
+
+const tagsWithCounts = computed(() => {
+  const counts = new Map();
+  for (const item of savedNews.value) {
+    for (const tagId of item.tagIds) {
+      counts.set(tagId, (counts.get(tagId) || 0) + 1);
+    }
+  }
+  return [...tags.value]
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
+    .map((t) => ({
+      ...t,
+      count: counts.get(t.id) || 0,
+    }));
+});
+
+const scopedNews = computed(() => {
   let list = newsItems.value;
   if (showSavedOnly.value) {
-    list = list.filter((item) => item.isSaved);
+    if (selectedSavedTag.value === "all") {
+      list = savedNews.value;
+    } else if (selectedSavedTag.value === "untagged") {
+      list = savedNews.value.filter((item) => item.tagIds.length === 0);
+    } else {
+      list = savedNews.value.filter((item) =>
+        item.tagIds.includes(selectedSavedTag.value)
+      );
+    }
   } else if (selectedChannel.value) {
     list = list.filter((item) => item.channelUrl === selectedChannel.value);
   }
   return [...list].sort((a, b) => b.pubTimestamp - a.pubTimestamp);
 });
 
+const filteredNews = computed(() => {
+  if (!hasActiveFilters.value) return scopedNews.value;
+
+  const words = filterWords.value;
+  const results = [];
+
+  for (const item of scopedNews.value) {
+    const haystack = `${item.title} ${item.preview} ${item.channel}`.toLowerCase();
+    const matchedWords = words.filter((w) => haystack.includes(w.toLowerCase()));
+    const matches =
+      filterMode.value === "and"
+        ? matchedWords.length === words.length
+        : matchedWords.length > 0;
+
+    if (matches) {
+      results.push({ ...item, matchedWords });
+    }
+  }
+
+  return results;
+});
+
 const activeChannelName = computed(() => {
-  if (showSavedOnly.value) return "Saved";
+  if (showSavedOnly.value) {
+    if (selectedSavedTag.value === "all") return "Saved · All";
+    if (selectedSavedTag.value === "untagged") return "Saved · Untagged";
+    const found = tags.value.find((t) => t.id === selectedSavedTag.value);
+    return found ? `Saved · #${found.name}` : "Saved";
+  }
   if (!selectedChannel.value) return "All Feeds";
   return (
     channels.value.find((c) => c.url === selectedChannel.value)?.title || "Feed"
   );
 });
+
+function addFilterWord() {
+  const raw = filterInput.value.trim();
+  if (!raw) return;
+
+  const exists = filterWords.value.some(
+    (w) => w.toLowerCase() === raw.toLowerCase()
+  );
+  if (!exists) {
+    filterWords.value.push(raw);
+  }
+  filterInput.value = "";
+}
+
+function removeFilterWord(word) {
+  filterWords.value = filterWords.value.filter((w) => w !== word);
+}
+
+function resetFilters() {
+  filterWords.value = [];
+  filterInput.value = "";
+}
 
 function toNewsInputs(items) {
   return items.map((item) => ({
@@ -50,12 +139,18 @@ function toNewsInputs(items) {
 
 async function loadFromDb() {
   try {
-    const [dbChannels, dbNews] = await Promise.all([
+    const [dbChannels, dbNews, dbTags] = await Promise.all([
       invoke("get_channels"),
       invoke("get_news", { channelFeed: null }),
+      invoke("get_tags"),
     ]);
 
     const titleByFeed = new Map(dbChannels.map((c) => [c.feedUrl, c.title]));
+
+    tags.value = dbTags.map((t) => ({
+      id: t.id,
+      name: t.name,
+    }));
 
     newsItems.value = dbNews.map((item) => ({
       id: item.id,
@@ -68,6 +163,7 @@ async function loadFromDb() {
       pubDate: item.pubDate,
       pubTimestamp: item.pubTimestamp,
       isSaved: Boolean(item.isSaved),
+      tagIds: Array.isArray(item.tagIds) ? item.tagIds : [],
     }));
 
     channels.value = dbChannels.map((c) => ({
@@ -77,6 +173,13 @@ async function loadFromDb() {
       link: c.siteLink,
       count: newsItems.value.filter((item) => item.channelUrl === c.feedUrl).length,
     }));
+
+    if (
+      typeof selectedSavedTag.value === "number" &&
+      !tags.value.some((t) => t.id === selectedSavedTag.value)
+    ) {
+      selectedSavedTag.value = "all";
+    }
   } catch (err) {
     errorMsg.value = `Failed to load saved feeds: ${err}`;
     console.error(err);
@@ -236,12 +339,103 @@ async function refreshFeeds() {
 }
 
 async function toggleSave(item) {
-  const nextSaved = !item.isSaved;
+  const target = newsItems.value.find((n) => n.id === item.id);
+  if (!target) return;
+
+  const nextSaved = !target.isSaved;
   try {
-    await invoke("set_news_saved", { id: item.id, isSaved: nextSaved });
-    item.isSaved = nextSaved;
+    await invoke("set_news_saved", { id: target.id, isSaved: nextSaved });
+    target.isSaved = nextSaved;
+    if (!nextSaved) {
+      target.tagIds = [];
+    }
   } catch (err) {
     errorMsg.value = `Failed to update saved state: ${err}`;
+    console.error(err);
+  }
+}
+
+async function handleCreateTag(name) {
+  try {
+    const created = await invoke("create_tag", { name });
+    if (!tags.value.some((t) => t.id === created.id)) {
+      tags.value.push({ id: created.id, name: created.name });
+    }
+  } catch (err) {
+    errorMsg.value = `Failed to create tag: ${err}`;
+    console.error(err);
+  }
+}
+
+async function handleRenameTag({ id, name }) {
+  try {
+    await invoke("rename_tag", { id, name });
+    const target = tags.value.find((t) => t.id === id);
+    if (target) {
+      target.name = name;
+    }
+  } catch (err) {
+    errorMsg.value = `Failed to rename tag: ${err}`;
+    console.error(err);
+  }
+}
+
+async function handleDeleteTag(tagId) {
+  try {
+    await invoke("delete_tag", { id: tagId });
+    tags.value = tags.value.filter((t) => t.id !== tagId);
+    for (const item of newsItems.value) {
+      if (item.tagIds.includes(tagId)) {
+        item.tagIds = item.tagIds.filter((id) => id !== tagId);
+      }
+    }
+    if (selectedSavedTag.value === tagId) {
+      selectedSavedTag.value = "all";
+    }
+  } catch (err) {
+    errorMsg.value = `Failed to delete tag: ${err}`;
+    console.error(err);
+  }
+}
+
+async function handleAddNewsTag({ newsId, tagId }) {
+  const target = newsItems.value.find((n) => n.id === newsId);
+  if (!target) return;
+
+  try {
+    await invoke("add_news_tag", { newsId, tagId });
+    target.isSaved = true;
+    if (!target.tagIds.includes(tagId)) {
+      target.tagIds = [...target.tagIds, tagId];
+    }
+  } catch (err) {
+    errorMsg.value = `Failed to add tag: ${err}`;
+    console.error(err);
+  }
+}
+
+async function handleRemoveNewsTag({ newsId, tagId }) {
+  const target = newsItems.value.find((n) => n.id === newsId);
+  if (!target) return;
+
+  try {
+    await invoke("remove_news_tag", { newsId, tagId });
+    target.tagIds = target.tagIds.filter((id) => id !== tagId);
+  } catch (err) {
+    errorMsg.value = `Failed to remove tag: ${err}`;
+    console.error(err);
+  }
+}
+
+async function handleClearNewsTags(newsId) {
+  const target = newsItems.value.find((n) => n.id === newsId);
+  if (!target) return;
+
+  try {
+    await invoke("clear_news_tags", { newsId });
+    target.tagIds = [];
+  } catch (err) {
+    errorMsg.value = `Failed to clear tags: ${err}`;
     console.error(err);
   }
 }
@@ -319,8 +513,23 @@ async function removeChannel(url) {
 
     <!-- Main 2-pane structured workspace -->
     <main class="workspace">
-      <!-- Left pane: Channels -->
-      <aside class="sidebar">
+      <!-- Left pane: Channels OR Saved Tag Explorer -->
+      <TagExplorer
+        v-if="showSavedOnly"
+        :tags="tagsWithCounts"
+        :selected-tag="selectedSavedTag"
+        :all-saved-count="savedCount"
+        :untagged-count="untaggedSavedCount"
+        @select="selectedSavedTag = $event"
+        @create-tag="handleCreateTag"
+        @rename-tag="handleRenameTag"
+        @delete-tag="handleDeleteTag"
+        @drop-tag="handleAddNewsTag"
+        @drop-untagged="handleClearNewsTags"
+        @exit-saved="showSavedOnly = false"
+      />
+
+      <aside v-else class="sidebar">
         <div class="pane-header">
           <span>Channels</span>
           <span class="pane-count">{{ channels.length }}</span>
@@ -329,7 +538,7 @@ async function removeChannel(url) {
         <nav class="channel-list" aria-label="Subscribed channels">
           <button
             class="channel-item"
-            :class="{ active: !showSavedOnly && selectedChannel === null }"
+            :class="{ active: selectedChannel === null }"
             @click="selectAllFeeds"
           >
             <span class="channel-name">All Feeds</span>
@@ -340,7 +549,7 @@ async function removeChannel(url) {
             v-for="channel in channels"
             :key="channel.url"
             class="channel-row"
-            :class="{ active: !showSavedOnly && selectedChannel === channel.url }"
+            :class="{ active: selectedChannel === channel.url }"
           >
             <button
               class="channel-select"
@@ -371,18 +580,39 @@ async function removeChannel(url) {
         </nav>
       </aside>
 
-      <!-- Right pane: Articles responsive grid (up to 4 columns) -->
+      <!-- Right pane: Filtered Viewer Prototype OR Articles Grid -->
       <section class="content-pane">
         <div class="pane-header">
-          <span>{{ activeChannelName }}</span>
+          <span>
+            {{ activeChannelName }}
+            <template v-if="hasActiveFilters"> &middot; Filtered</template>
+          </span>
           <span class="pane-count">{{ filteredNews.length }} items</span>
         </div>
 
         <div class="feed-scroll">
-          <div v-if="filteredNews.length > 0" class="box">
+          <FilteredViewer
+            v-if="hasActiveFilters"
+            :items="filteredNews"
+            :filters="filterWords"
+            :filter-mode="filterMode"
+            :scope-name="activeChannelName"
+            :total-in-scope="scopedNews.length"
+            :tags="tagsWithCounts"
+            :show-tag-controls="showSavedOnly"
+            @update:filter-mode="filterMode = $event"
+            @remove-filter="removeFilterWord"
+            @reset-filters="resetFilters"
+            @toggle-save="toggleSave"
+            @add-tag="handleAddNewsTag"
+            @remove-tag="handleRemoveNewsTag"
+          />
+
+          <div v-else-if="filteredNews.length > 0" class="box">
             <News
               v-for="(item, index) in filteredNews"
               :key="item.id || item.link || index"
+              :news-id="item.id"
               :title="item.title"
               :preview="item.preview"
               :channel="item.channel"
@@ -390,17 +620,39 @@ async function removeChannel(url) {
               :image="item.image"
               :pub-date="item.pubDate"
               :is-saved="item.isSaved"
+              :tag-ids="item.tagIds"
+              :tags="tagsWithCounts"
+              :show-tag-controls="showSavedOnly"
               @toggle-save="toggleSave(item)"
+              @add-tag="handleAddNewsTag({ newsId: item.id, tagId: $event })"
+              @remove-tag="handleRemoveNewsTag({ newsId: item.id, tagId: $event })"
             />
           </div>
 
           <div v-else class="empty-state">
             <div class="empty-frame">
               <p class="empty-title">
-                {{ showSavedOnly ? "No Saved Articles" : "No Articles Loaded" }}
+                <template v-if="showSavedOnly && selectedSavedTag === 'untagged'">
+                  No Untagged Articles
+                </template>
+                <template v-else-if="showSavedOnly && typeof selectedSavedTag === 'number'">
+                  No Articles With This Tag
+                </template>
+                <template v-else-if="showSavedOnly">
+                  No Saved Articles
+                </template>
+                <template v-else>
+                  No Articles Loaded
+                </template>
               </p>
               <p class="empty-sub">
-                <template v-if="showSavedOnly">
+                <template v-if="showSavedOnly && typeof selectedSavedTag === 'number'">
+                  Drag saved articles onto this tag or add it using <strong>+ Tag</strong> on a card.
+                </template>
+                <template v-else-if="showSavedOnly && selectedSavedTag === 'untagged'">
+                  All of your saved articles have at least one tag.
+                </template>
+                <template v-else-if="showSavedOnly">
                   Press <strong>+</strong> on any article card to add it to your saved collection.
                 </template>
                 <template v-else>
@@ -413,7 +665,7 @@ async function removeChannel(url) {
       </section>
     </main>
 
-    <!-- Classic hairline status bar -->
+    <!-- Classic hairline status bar with centered filter controls -->
     <footer class="statusbar">
       <div class="status-cell">
         {{ newsItems.length }} {{ newsItems.length === 1 ? "article" : "articles" }}
@@ -421,6 +673,53 @@ async function removeChannel(url) {
       <div class="status-cell">
         {{ channels.length }} {{ channels.length === 1 ? "channel" : "channels" }}
       </div>
+
+      <!-- Center Filter Section -->
+      <div class="status-filter" role="search" aria-label="Keyword filters">
+        <input
+          class="filter-input"
+          type="text"
+          v-model="filterInput"
+          placeholder="Filter word..."
+          @keyup.enter="addFilterWord"
+        />
+        <button
+          type="button"
+          class="filter-btn filter-btn-add"
+          @click="addFilterWord"
+          :disabled="!filterInput.trim()"
+          title="Add filter word"
+        >
+          + Filter
+        </button>
+
+        <div v-if="filterWords.length > 0" class="filter-chips" aria-label="Applied filters">
+          <span
+            v-for="word in filterWords"
+            :key="word"
+            class="filter-chip"
+          >
+            <span class="filter-chip-text">{{ word }}</span>
+            <button
+              type="button"
+              class="filter-chip-x"
+              @click="removeFilterWord(word)"
+              :aria-label="`Remove ${word}`"
+            >&times;</button>
+          </span>
+        </div>
+
+        <button
+          type="button"
+          class="filter-btn filter-btn-reset"
+          @click="resetFilters"
+          :disabled="filterWords.length === 0 && !filterInput"
+          title="Reset all filters"
+        >
+          Reset
+        </button>
+      </div>
+
       <button
         type="button"
         class="status-btn"
@@ -842,11 +1141,11 @@ async function removeChannel(url) {
   color: var(--color-text-secondary);
 }
 
-/* --- Bottom Status Bar --- */
+/* --- Bottom Status Bar with Centered Filter Section --- */
 .statusbar {
   display: flex;
   align-items: center;
-  height: 24px;
+  height: 36px;
   background: var(--color-bg-chrome);
   border-top: 1px solid var(--color-border-default);
   box-shadow: inset 0 1px 0 var(--color-bg-highlight);
@@ -858,19 +1157,153 @@ async function removeChannel(url) {
 }
 
 .status-cell {
-  padding: 0 12px;
+  padding: 0 10px;
   height: 100%;
   display: flex;
   align-items: center;
+  white-space: nowrap;
+  flex-shrink: 0;
   border-right: 1px solid var(--color-border-default);
 }
 
+.status-filter {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 10px;
+}
+
+.filter-input {
+  width: 145px;
+  min-width: 90px;
+  flex-shrink: 1;
+  height: 24px;
+  padding: 0 7px;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  color: var(--color-text-primary);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-strong);
+  box-shadow: inset 1px 1px 0 var(--color-bg-app);
+  border-radius: 0;
+  outline: none;
+}
+
+.filter-input::placeholder {
+  color: var(--color-text-muted);
+}
+
+.filter-input:focus {
+  border-color: var(--color-accent);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+
+.filter-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  border-radius: 0;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.filter-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.filter-btn-add {
+  background: var(--color-accent);
+  color: var(--color-text-inverse);
+  border: 1px solid var(--color-accent-border);
+}
+
+.filter-btn-add:hover:not(:disabled) {
+  background: var(--color-accent-hover);
+}
+
+.filter-btn-reset {
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border-strong);
+}
+
+.filter-btn-reset:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+  border-color: var(--color-text-secondary);
+}
+
+.filter-chips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 280px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  padding: 2px 0;
+}
+
+.filter-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 3px 0 6px;
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-strong);
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.filter-chip-text {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.filter-chip-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.filter-chip-x:hover {
+  color: var(--color-accent);
+}
+
 .status-btn {
-  margin-left: auto;
   height: 100%;
   padding: 0 12px;
   display: inline-flex;
   align-items: center;
+  white-space: nowrap;
+  flex-shrink: 0;
   background: transparent;
   color: var(--color-text-primary);
   border: none;
@@ -909,6 +1342,10 @@ async function removeChannel(url) {
     max-height: 140px;
     border-right: none;
     border-bottom: 1px solid var(--color-border-default);
+  }
+
+  .status-cell {
+    display: none;
   }
 }
 </style>

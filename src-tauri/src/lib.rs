@@ -1,7 +1,7 @@
 // src-tauri/src/lib.rs
 mod db;
 
-use db::{Channel, DbState, News, NewsInput};
+use db::{Channel, DbState, News, NewsInput, Tag};
 use tauri::{Manager, State};
 
 #[tauri::command]
@@ -18,6 +18,48 @@ async fn fetch_rss(url: String) -> Result<String, String> {
 fn get_channels(state: State<'_, DbState>) -> Result<Vec<Channel>, String> {
     let conn = state.0.lock().map_err(|e| e.to_string())?;
     db::get_channels(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_tags(state: State<'_, DbState>) -> Result<Vec<Tag>, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    db::get_tags(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_tag(state: State<'_, DbState>, name: String) -> Result<Tag, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    db::create_tag(&conn, &name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn rename_tag(state: State<'_, DbState>, id: i64, name: String) -> Result<(), String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    db::rename_tag(&conn, id, &name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_tag(state: State<'_, DbState>, id: i64) -> Result<(), String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    db::delete_tag(&conn, id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_news_tag(state: State<'_, DbState>, news_id: i64, tag_id: i64) -> Result<(), String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    db::add_news_tag(&conn, news_id, tag_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_news_tag(state: State<'_, DbState>, news_id: i64, tag_id: i64) -> Result<(), String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    db::remove_news_tag(&conn, news_id, tag_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn clear_news_tags(state: State<'_, DbState>, news_id: i64) -> Result<(), String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    db::clear_news_tags(&conn, news_id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -67,6 +109,13 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             fetch_rss,
             get_channels,
+            get_tags,
+            create_tag,
+            rename_tag,
+            delete_tag,
+            add_news_tag,
+            remove_news_tag,
+            clear_news_tags,
             get_news,
             save_channel_and_news,
             set_news_saved,
