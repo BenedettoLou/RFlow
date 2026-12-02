@@ -1,0 +1,47 @@
+:root {
+  /* Monochrome Surfaces */
+  --color-bg-app: #e9e9e9;
+  --color-bg-chrome: #e6e6e6;
+  --color-bg-toolbar: #efefef;
+  --color-bg-sidebar: #f2f2f2;
+  --color-bg-pane: #f7f7f7;
+  --color-bg-surface: #ffffff;
+  --color-bg-surface-muted: #f0f0f0;
+  --color-bg-hover: #e4e4e4;
+  --color-bg-pressed: #d6d6d6;
+  --color-bg-stripe: #c8c8c8;
+  --color-bg-highlight: #f8f8f8;
+
+  /* Monochrome Borders & Elevation */
+  --color-border-subtle: #d6d6d6;
+  --color-border-default: #c4c4c4;
+  --color-border-strong: #a3a3a3;
+  --color-border-dark: #262626;
+  --color-shadow-offset: #e0e0e0;
+  --color-inset-light: #ffffff;
+  --color-inset-dark: #bcbcbc;
+
+  /* Monochrome Typography */
+  --color-text-primary: #181818;
+  --color-text-secondary: #4d4d4d;
+  --color-text-muted: #767676;
+  --color-text-inverse: #ffffff;
+
+  /* Secondary / Accent (Industrial Business Orange) */
+  --color-accent: #cc5512;
+  --color-accent-hover: #b3480d;
+  --color-accent-active: #993c09;
+  --color-accent-border: #8f3808;
+  --color-accent-soft: #f6eae3;
+  --color-accent-shadow: #e5c7b5;
+
+  /* Scrollbar */
+  --color-scroll-track: #ebebeb;
+  --color-scroll-thumb: #c8c8c8;
+  --color-scroll-thumb-hover: #b2b2b2;
+  --color-scroll-thumb-border: #9e9e9e;
+
+  /* Typography Stacks */
+  --font-sans: "Lora" ,-apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-mono: "Host Grotesk", "Menlo", "Monaco", ui-monospace, monospace;
+}
