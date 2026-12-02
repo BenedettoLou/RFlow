@@ -1,7 +1,19 @@
-# Tauri + Vue 3
+# RFlow
 
-This template should help get you started developing with Tauri + Vue 3 in Vite. The template uses Vue 3 `<script setup>` SFCs, check out the [script setup docs](https://v3.vuejs.org/api/sfc-script-setup.html#sfc-script-setup) to learn more.
+A lightweight desktop RSS reader designed to improve your daily workflow.
 
-## Recommended IDE Setup
+RFlow brings your RSS and Atom feeds into a calm, distraction-free workspace so you can scan updates, filter by channel, and save articles worth coming back to — without breaking focus.
 
-- [VS Code](https://code.visualstudio.com/) + [Vue - Official](https://marketplace.visualstudio.com/items?itemName=Vue.volar) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+## Highlights
+
+- **Unified feed view** ordered chronologically by publication date
+- **Channel management** to subscribe, refresh, and filter sources quickly
+- **Saved collection** backed by local SQLite storage to bookmark articles for later
+- **Fast & native** desktop experience built with Rust, Tauri, and Vue
+
+## Run
+
+```bash
+bun install
+bun run tauri dev
+```
